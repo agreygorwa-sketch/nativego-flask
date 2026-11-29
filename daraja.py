@@ -104,15 +104,15 @@ def normalise_phone(raw):
 
 
 # --------------------------------------------------------------------- http ---
-def _post_json(url, payload, headers=None):
-    """POST a JSON body, return the parsed JSON response. Raises DarajaError
+def _request_json(method, url, payload=None, headers=None):
+    """One HTTP call returning the parsed JSON response. Raises DarajaError
     on network failure, non-2xx status, or a body that is not JSON. This is
     the single HTTP seam — tests patch this, never the real network."""
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data,
-        headers={"Content-Type": "application/json", **(headers or {})},
-        method="POST")
+    data = None
+    hdrs = {"Content-Type": "application/json", **(headers or {})}
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = resp.read().decode("utf-8")
@@ -125,6 +125,18 @@ def _post_json(url, payload, headers=None):
         return json.loads(body)
     except ValueError as exc:
         raise DarajaError(f"Daraja returned non-JSON: {body[:200]}") from exc
+
+
+def _post_json(url, payload, headers=None):
+    """POST a JSON body, return the parsed JSON response."""
+    return _request_json("POST", url, payload, headers)
+
+
+def _get_json(url, headers=None):
+    """GET with no body, return the parsed JSON response. The OAuth token
+    endpoint is a GET — POSTing to it makes the gateway answer an empty
+    object instead of a token."""
+    return _request_json("GET", url, None, headers)
 
 
 # ------------------------------------------------------- access token (cached) ---
@@ -142,9 +154,9 @@ def get_access_token():
     if not key or not secret:
         raise DarajaError("Daraja consumer key/secret are not configured")
     creds = base64.b64encode(f"{key}:{secret}".encode()).decode()
-    resp = _post_json(
+    resp = _get_json(
         f"{base_url()}/oauth/v1/generate?grant_type=client_credentials",
-        {}, headers={"Authorization": f"Basic {creds}"})
+        headers={"Authorization": f"Basic {creds}"})
     token = resp.get("access_token")
     if not token:
         raise DarajaError(f"Daraja token request failed: {resp}")

@@ -82,7 +82,14 @@ def mock_daraja(monkeypatch):
             return dict(STK_OK)
         raise AssertionError(f"unexpected Daraja URL: {url}")
 
+    def fake_get(url, headers=None):
+        calls.append((url, None))
+        if "oauth" in url:
+            return dict(TOKEN_OK)
+        raise AssertionError(f"unexpected Daraja URL: {url}")
+
     monkeypatch.setattr(daraja, "_post_json", fake_post)
+    monkeypatch.setattr(daraja, "_get_json", fake_get)
     return calls
 
 
@@ -152,6 +159,23 @@ def test_access_token_cached_between_calls(mock_daraja):
     assert t1 == t2 == "tok-test"
     oauth_calls = [u for u, _ in mock_daraja if "oauth" in u]
     assert len(oauth_calls) == 1
+
+
+def test_token_request_is_a_get_with_no_body(monkeypatch):
+    # The Daraja OAuth endpoint is a GET — POSTing to it makes the gateway
+    # answer an empty object instead of a token (seen live 29 Nov 2026:
+    # "Daraja token request failed: {}").
+    seen = {}
+
+    def fake_request(method, url, payload=None, headers=None):
+        seen["method"] = method
+        seen["payload"] = payload
+        return dict(TOKEN_OK)
+
+    monkeypatch.setattr(daraja, "_request_json", fake_request)
+    assert daraja.get_access_token() == "tok-test"
+    assert seen["method"] == "GET"
+    assert seen["payload"] is None
 
 
 # -------------------------------------------------------------- pay happy path ---
@@ -226,6 +250,8 @@ def test_pay_refused_by_daraja_marks_payment_failed(client, db_path, monkeypatch
         return {"ResponseCode": "1",
                 "ResponseDescription": "The balance is insufficient."}
     monkeypatch.setattr(daraja, "_post_json", failing_post)
+    monkeypatch.setattr(daraja, "_get_json",
+                        lambda url, headers=None: dict(TOKEN_OK))
     rid = _book_and_accept(client, db_path)
     resp = _pay(client, rid, "0722000101")
     assert resp.status_code == 302
