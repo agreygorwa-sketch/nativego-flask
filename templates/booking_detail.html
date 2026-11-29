@@ -23,6 +23,52 @@
       </form>
       {% endif %}
     </div>
+
+    {% if r.status == 'accepted' or payment %}
+    <div class="detail" style="margin-top:22px">
+      <h3>Payment (M-Pesa)</h3>
+      {% if payment and payment.status == 'success' %}
+      <p>✅ <b>Paid</b> — KES {{ "{:,}".format(payment.amount) }}<br>
+         Receipt: <b>{{ payment.mpesa_receipt_number }}</b></p>
+      {% elif payment and payment.status == 'pending' %}
+      <p>⏳ <b>Payment pending</b> — check your phone and enter your M-Pesa PIN.</p>
+      <p><span id="pay-status" class="muted">Waiting for confirmation…</span></p>
+      <p><button class="btn sm ghost" type="button" onclick="checkPay()">Check payment status</button></p>
+      <script>
+      function checkPay() {
+        var el = document.getElementById('pay-status');
+        el.textContent = 'Checking…';
+        fetch('{{ url_for('payment_status', rid=r.id) }}')
+          .then(function (resp) { return resp.json(); })
+          .then(function (data) {
+            if (data.status === 'success') { location.reload(); }
+            else if (data.status === 'cancelled') { el.textContent = 'Payment was cancelled on your phone. You can try again below.'; location.reload(); }
+            else if (data.status === 'failed') { el.textContent = 'Payment failed. You can try again below.'; location.reload(); }
+            else { el.textContent = 'Still waiting — enter your M-Pesa PIN on your phone.'; }
+          })
+          .catch(function () { el.textContent = 'Could not check right now — try again.'; });
+      }
+      </script>
+      {% elif me.role == 'tourist' and r.tourist_id == me.id %}
+      {% if payment and payment.status in ('failed', 'cancelled') %}
+      <p class="err">Payment {{ payment.status }} — {{ payment.result_desc or 'no details from M-Pesa' }}. You can try again.</p>
+      {% endif %}
+      <p>Amount due: <b>KES {{ "{:,}".format(amount) }}</b></p>
+      <form method="post" action="{{ url_for('pay_booking', rid=r.id) }}" class="form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <label>M-Pesa phone number
+          <input name="phone" type="tel" placeholder="07XX XXX XXX" required maxlength="20">
+        </label>
+        <button class="btn" type="submit">Pay KES {{ "{:,}".format(amount) }} with M-Pesa</button>
+      </form>
+      <p class="muted">You will get an M-Pesa prompt on your phone — enter your PIN to confirm. No real money moves until you approve it there.</p>
+      {% elif payment %}
+      <p>Payment: <b>{{ payment.status }}</b> — KES {{ "{:,}".format(payment.amount) }}</p>
+      {% else %}
+      <p class="muted">Not paid yet — the tourist pays by M-Pesa once the booking is accepted.</p>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
   <div>
     <div class="card-pad">
