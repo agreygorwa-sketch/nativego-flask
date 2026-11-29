@@ -2,7 +2,8 @@
 
 **Date:** 29 November 2026
 **Scope:** M-Pesa STK Push integration in the NativeGo Flask app
-**Commits tested:** `d7f675b` (integration), `4debbdf` (callback hardening)
+**Commits tested:** `d7f675b` (integration), `4debbdf` (callback hardening),
+`1d2de91` (token GET fix)
 **Tester:** Muse (automated suite + live HTTP verification)
 
 ## 1. What was built
@@ -24,7 +25,7 @@ Run on 29 Nov 2026 with `pytest` (virtualenv `~/workspace/nativego-venv`).
 
 | Suite | Result |
 |---|---|
-| `tests/test_payments.py` (M-Pesa) | **38 passed** |
+| `tests/test_payments.py` (M-Pesa) | **39 passed** |
 | Full suite (`tests/`) | **158 passed, 2 failed** |
 
 The 2 failures are **pre-existing** and unrelated to payments:
@@ -45,7 +46,9 @@ success + receipt, 1032 → cancelled, 1037 → failed, duplicate/conflicting
 callbacks unable to change a final status, unknown CheckoutRequestID → 200,
 garbage body → 200, status JSON, reconciliation of a 5-minute-old pending
 payment via STK Query, no-payment → 404, status requires login, My Requests
-showing Paid/Pending.
+showing Paid/Pending, success callback without a receipt staying pending,
+success callback with a wrong amount staying pending, and the token
+request being a GET with no body (see section 4).
 
 ## 3. Live HTTP verification (Daraja stubbed)
 
@@ -95,23 +98,45 @@ The payment flow was re-read line by line on 29 Nov 2026. Findings:
   else stays pending for STK Query to reconcile. This matches the rule
   already used by `daraja.query_outcome` and stops a forged callback
   (Daraja does not sign callbacks) marking a booking paid without money.
-  Two new tests cover it; the payment suite is now 38 tests.
+  Two new tests cover it.
+- **Fix found by the live test (commit `1d2de91`)**: the access-token call
+  was a POST with an empty JSON body. Daraja's OAuth endpoint is a GET —
+  POSTing to it makes the gateway answer an empty object, which is why the
+  first live test failed with "Daraja token request failed: {}". The token
+  is now fetched with `_get_json` (GET, no body); `_post_json` and
+  `_get_json` share one `_request_json` seam. A new test locks the method
+  in. Payment suite is now 39 tests.
 
 ## 5. Live site status
 
 - Code pushed to `agreygorwa-sketch/nativego-flask` (main).
-- Vercel Production deployment is Ready (12:10 EAT, 29 Nov 2026) and
-  serves https://nativego-flask.vercel.app/ — home and login return 200.
+- Vercel Production deployment is Ready and serves
+  https://nativego-flask.vercel.app/ — home and login return 200.
 - Daraja sandbox credentials are set as Vercel environment variables
   (`DARAJA_CONSUMER_KEY`, `DARAJA_CONSUMER_SECRET`, `DARAJA_PASSKEY`) for
   Production, Preview and Development.
 - Daraja sandbox app "NativeGo" (developer.safaricom.co.ke) has all 18
   sandbox products enabled, including M-Pesa Express. Sandbox shortcode
   174379, test phone 254708374149.
-- **Live sandbox end-to-end payment test: in progress.** The browser test
-  (book as demo tourist → accept as demo provider → pay with the test
-  number) is waiting on the demo sign-in step. Its result will be added
-  here when it completes.
+- **Live sandbox end-to-end test — first run (12:24 EAT, 29 Nov 2026):
+  FAILED at the token step.** Booking #8 (Mara Savannah Safaris, KES 8,500,
+  1 guest, 2026-11-30) was created and accepted normally, but the pay step
+  returned "Payment could not be started: Daraja token request failed: {}".
+  No STK push was sent. Cause: the token call was a POST (see section 4).
+- **Live sandbox end-to-end test — retest (12:32–12:34 EAT, 29 Nov 2026):
+  TOKEN FIX PROVEN, payment ended cancelled.** The retry on booking #8
+  with test phone 254708374149 went through: "Check your phone — enter
+  your M-Pesa PIN to pay KES 8,500", payment pending, real CheckoutRequestID
+  returned. After ~90 seconds the status check reported "Payment cancelled
+  — Request Cancelled by user" (ResultCode 1032) and My Requests shows
+  "Payment Cancelled". No receipt was issued and no money moved.
+- **Why no successful payment yet:** the sandbox test number 254708374149
+  is simulated — there is no handset to enter a PIN on, so the prompt is
+  never answered and Daraja reports it cancelled. That is expected sandbox
+  behaviour, not a bug in the app. A completed payment with a receipt can
+  only be shown with a real phone, i.e. after go-live. The success path
+  (callback → paid + receipt) is proven by the mocked live verification in
+  section 3 and by the unit tests, not by a real Daraja success callback.
 
 ## 6. Known limitations
 
