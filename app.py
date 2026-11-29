@@ -1318,7 +1318,21 @@ def stk_callback():
         return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
     code = parsed["result_code"]
     if code == 0:
-        status, receipt = "success", parsed["receipt"]
+        # A success counts only with a receipt AND, when Daraja reports an
+        # amount, that amount matching what the booking costs. Anything
+        # else stays pending — the status endpoint reconciles it against
+        # Daraja with STK Query after 60s. This matches the rule in
+        # daraja.query_outcome and stops a forged callback (Daraja does not
+        # sign callbacks) marking a booking paid without money.
+        cb_amount = parsed.get("amount")
+        try:
+            amount_ok = (cb_amount is None or int(cb_amount) == pay["amount"])
+        except (TypeError, ValueError):
+            amount_ok = False
+        if parsed["receipt"] and amount_ok:
+            status, receipt = "success", parsed["receipt"]
+        else:
+            return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
     elif code == 1032:
         status, receipt = "cancelled", ""
     else:

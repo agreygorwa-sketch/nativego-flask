@@ -277,6 +277,35 @@ def test_callback_success_marks_paid_with_receipt(client, db_path, mock_daraja):
     assert "Paid" in page and "RCPT123ABC" in page
 
 
+def test_callback_success_without_receipt_stays_pending(client, db_path,
+                                                        mock_daraja):
+    # ResultCode 0 with no receipt is not a success — Daraja has not
+    # finished, so the payment stays pending for STK Query to reconcile.
+    rid = _book_and_accept(client, db_path)
+    _pay(client, rid)
+    resp = _post_callback(client, _callback_body(0, receipt=""))
+    assert resp.status_code == 200
+    row = db_one(db_path, "SELECT * FROM payments WHERE request_id=?", (rid,))
+    assert row["status"] == "pending"
+    assert row["mpesa_receipt_number"] == ""
+
+
+def test_callback_success_with_wrong_amount_stays_pending(client, db_path,
+                                                          mock_daraja):
+    # A success callback whose amount does not match the booking is not
+    # trusted — it stays pending for STK Query to reconcile.
+    rid = _book_and_accept(client, db_path)
+    _pay(client, rid)
+    body = _callback_body(0)
+    for item in body["Body"]["stkCallback"]["CallbackMetadata"]["Item"]:
+        if item["Name"] == "Amount":
+            item["Value"] = 1
+    resp = _post_callback(client, body)
+    assert resp.status_code == 200
+    row = db_one(db_path, "SELECT * FROM payments WHERE request_id=?", (rid,))
+    assert row["status"] == "pending"
+
+
 def test_callback_cancelled_marks_cancelled(client, db_path, mock_daraja):
     rid = _book_and_accept(client, db_path)
     _pay(client, rid)
