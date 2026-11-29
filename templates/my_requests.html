@@ -10,10 +10,6 @@
   <a class="btn sm ghost" href="{{ url_for('booking_detail', rid=r.id) }}">Details</a>
   {% if r.msg_n %}<a class="muted" href="{{ url_for('booking_detail', rid=r.id) }}">💬 {{ r.msg_n }} message{{ 's' if r.msg_n != 1 }}</a>{% endif %}
   <span class="pill {{ r.status }}">{{ r.status }}</span>
-  {% if r.pay_status == 'success' %}<span class="pill completed">Paid</span>
-  {% elif r.pay_status == 'pending' %}<span class="pill accepted">Payment pending</span>
-  {% elif r.pay_status in ('failed', 'cancelled') %}<span class="pill declined">Payment {{ r.pay_status }}</span>
-  {% elif r.status == 'accepted' %}<span class="muted">Unpaid</span>{% endif %}
   {% if r.status == 'pending' %}
   <form method="post" action="{{ url_for('cancel_request', rid=r.id) }}" onsubmit="return confirm('Cancel this request?')">
     <input type="hidden" name="_csrf" value="{{ csrf_token() }}">

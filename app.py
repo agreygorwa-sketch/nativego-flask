@@ -23,8 +23,6 @@ from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
-import daraja  # Safaricom Daraja 3.0 — M-Pesa STK Push payments
-
 # ---------------------------------------------------------------- config ---
 app = Flask(__name__)
 
@@ -264,11 +262,6 @@ def inject_csrf():
 
 @app.before_request
 def csrf_protect():
-    # Daraja calls the M-Pesa callback itself — it carries no CSRF token,
-    # so the callback route is exempt (it only ever updates a payment row
-    # by CheckoutRequestID and always answers 200).
-    if request.path == "/api/payments/stk/callback":
-        return
     if request.method == "POST":
         token = session.get("csrf_token", "")
         form_token = request.form.get("_csrf", "")
@@ -473,16 +466,6 @@ CREATE TABLE IF NOT EXISTS reports(
 CREATE TABLE IF NOT EXISTS verification_docs(
   id INTEGER PRIMARY KEY, provider_id INTEGER NOT NULL, doc_type TEXT NOT NULL,
   filename TEXT NOT NULL, original_name TEXT NOT NULL, uploaded_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS payments(
-  id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL, tourist_id INTEGER NOT NULL,
-  phone TEXT NOT NULL, amount INTEGER NOT NULL,
-  checkout_request_id TEXT NOT NULL DEFAULT '',
-  merchant_request_id TEXT NOT NULL DEFAULT '',
-  mpesa_receipt_number TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'pending',
-  result_code INTEGER NOT NULL DEFAULT -1,
-  result_desc TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT '');
 """
 
 # Postgres version of the schema: the only change is SERIAL primary keys.
@@ -497,10 +480,6 @@ for _col, _typ in (("availability_days", "VARCHAR(255)"),
                    ("resolved_at", "VARCHAR(255)"),
                    ("notes", "VARCHAR(1000)"),
                    ("detail", "VARCHAR(1000)"),
-                   ("checkout_request_id", "VARCHAR(255)"),
-                   ("merchant_request_id", "VARCHAR(255)"),
-                   ("mpesa_receipt_number", "VARCHAR(255)"),
-                   ("result_desc", "VARCHAR(1000)"),
                    ("updated_at", "VARCHAR(255)")):
     SCHEMA_MYSQL = SCHEMA_MYSQL.replace(
         f"{_col} TEXT NOT NULL DEFAULT ''", f"{_col} {_typ} NOT NULL DEFAULT ''")
@@ -553,24 +532,6 @@ def _months_ago(n):
 def init_db():
     db = connect_db()
     db.executescript(SCHEMA_PG if USE_PG else (SCHEMA_MYSQL if USE_MYSQL else SCHEMA))
-    # Unique index on payments.checkout_request_id. SQLite/Postgres get a
-    # partial index (only non-empty IDs are unique — a failed STK Push has
-    # no Daraja ID yet). MySQL has no partial indexes, so it gets a plain
-    # unique index; payment rows are only ever inserted after STK Push
-    # returns a real CheckoutRequestID (failed attempts use a unique
-    # "failed-…" placeholder), so empty strings never collide.
-    if USE_MYSQL:
-        has_idx = db.execute(
-            "SELECT COUNT(*) FROM information_schema.statistics "
-            "WHERE table_schema=DATABASE() AND table_name='payments' "
-            "AND index_name='idx_payments_checkout'").fetchone()[0]
-        if not has_idx:
-            db.execute("CREATE UNIQUE INDEX idx_payments_checkout "
-                       "ON payments(checkout_request_id)")
-    else:
-        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_checkout "
-                   "ON payments(checkout_request_id) "
-                   "WHERE checkout_request_id <> ''")
     # Upgrade databases created before the FR-06/08/11/12/18 tables and the
     # provider availability columns existed (e.g. the live nativego.db).
     if USE_PG or USE_MYSQL:
@@ -1183,14 +1144,9 @@ def booking_detail(rid):
     elif me["role"] == "provider":
         prov = _my_provider(me)
         can_message = bool(prov and prov["id"] == r["provider_id"])
-    # Latest M-Pesa payment for this booking (if any) + the amount due.
-    payment = db.execute(
-        "SELECT * FROM payments WHERE request_id=? ORDER BY id DESC LIMIT 1",
-        (rid,)).fetchone()
     amount = booking_value(r["price_per_day"], r["guests"])
     return render_template("booking_detail.html", r=r, msgs=msgs,
-                           can_message=can_message, payment=payment,
-                           amount=amount)
+                           can_message=can_message, amount=amount)
 
 
 @app.route("/booking/<int:rid>/message", methods=["POST"])
@@ -1222,174 +1178,6 @@ def booking_message(rid):
     flash("Message sent.", "ok")
     return redirect(url_for("booking_detail", rid=rid))
 
-# ================================================================ payments ==
-# M-Pesa via Safaricom Daraja 3.0 (STK Push). Sandbox-first: with no Daraja
-# keys set, the pay route says so instead of crashing. See daraja.py and
-# README.md ("Payments (M-Pesa via Daraja 3.0)").
-def _latest_payment(db, rid):
-    return db.execute(
-        "SELECT * FROM payments WHERE request_id=? ORDER BY id DESC LIMIT 1",
-        (rid,)).fetchone()
-
-def _now():
-    return datetime.now().strftime("%Y-%m-%d %H:%M")
-
-@app.route("/booking/<int:rid>/pay", methods=["POST"])
-@login_required
-@role_required("tourist")
-def pay_booking(rid):
-    """STK Push: send the tourist an M-Pesa prompt for an accepted booking."""
-    me = current_user()
-    db = get_db()
-    r = db.execute(
-        "SELECT r.*, p.price_per_day FROM requests r"
-        " JOIN providers p ON p.id=r.provider_id"
-        " WHERE r.id=? AND r.tourist_id=?", (rid, me["id"])).fetchone()
-    if not r:
-        abort(404)
-    if r["status"] != "accepted":
-        flash("You can only pay for a booking the provider has accepted.", "err")
-        return redirect(url_for("booking_detail", rid=rid))
-    paid = db.execute(
-        "SELECT id FROM payments WHERE request_id=? AND status='success'",
-        (rid,)).fetchone()
-    if paid:
-        flash("This booking is already paid.", "ok")
-        return redirect(url_for("booking_detail", rid=rid))
-    phone = daraja.normalise_phone(clean(request.form.get("phone", ""), 20))
-    if not phone:
-        flash("Enter a valid M-Pesa number (e.g. 07XX XXX XXX).", "err")
-        return redirect(url_for("booking_detail", rid=rid))
-    amount = booking_value(r["price_per_day"], r["guests"])
-    if not daraja.configured():
-        flash("M-Pesa is not set up yet — the site owner needs to add the "
-              "Daraja keys before payments can go through.", "err")
-        return redirect(url_for("booking_detail", rid=rid))
-    try:
-        res = daraja.stk_push(phone, amount, f"NG-{rid}",
-                              callback=daraja.callback_url())
-    except daraja.DarajaError as exc:
-        # Record the failed attempt so it shows up on the booking page.
-        # No Daraja ID exists for a refused push, so use a unique
-        # "failed-…" placeholder (keeps the MySQL unique index happy).
-        db.execute(
-            "INSERT INTO payments(request_id,tourist_id,phone,amount,"
-            " checkout_request_id,merchant_request_id,status,result_code,"
-            " result_desc,created_at,updated_at)"
-            " VALUES(?,?,?,?,?,'','failed',-1,?,?,?)",
-            (rid, me["id"], phone, amount,
-             "failed-" + secrets.token_hex(6), clean(str(exc), 500),
-             _now(), _now()))
-        db.commit()
-        log_activity(me["name"], "payment_failed",
-                     f"Booking #{rid}: M-Pesa push failed — {exc}")
-        flash(f"Payment could not be started: {exc}", "err")
-        return redirect(url_for("booking_detail", rid=rid))
-    db.execute(
-        "INSERT INTO payments(request_id,tourist_id,phone,amount,"
-        " checkout_request_id,merchant_request_id,status,result_code,"
-        " result_desc,created_at,updated_at)"
-        " VALUES(?,?,?,?,?,?,'pending',-1,'',?,?)",
-        (rid, me["id"], phone, amount, res["checkout_request_id"],
-         res["merchant_request_id"], _now(), _now()))
-    db.commit()
-    log_activity(me["name"], "payment_started",
-                 f"Booking #{rid}: M-Pesa KES {amount:,} to {phone}")
-    flash(f"Check your phone — enter your M-Pesa PIN to pay "
-          f"KES {amount:,}.", "ok")
-    return redirect(url_for("booking_detail", rid=rid))
-
-@app.route("/api/payments/stk/callback", methods=["POST"])
-def stk_callback():
-    """Daraja calls this when the customer answers the STK prompt. No login
-    and no CSRF token (Daraja is not a browser). Always answers 200 with
-    ResultCode 0 so Daraja stops retrying — even for unknown IDs. Only a
-    payment still 'pending' is updated, so a repeated callback is a no-op."""
-    parsed = daraja.parse_callback(request.get_json(silent=True))
-    if not parsed or not parsed["checkout_request_id"]:
-        return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
-    db = get_db()
-    pay = db.execute(
-        "SELECT * FROM payments WHERE checkout_request_id=?",
-        (parsed["checkout_request_id"],)).fetchone()
-    if not pay:
-        return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
-    if pay["status"] != "pending":
-        return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
-    code = parsed["result_code"]
-    if code == 0:
-        # A success counts only with a receipt AND, when Daraja reports an
-        # amount, that amount matching what the booking costs. Anything
-        # else stays pending — the status endpoint reconciles it against
-        # Daraja with STK Query after 60s. This matches the rule in
-        # daraja.query_outcome and stops a forged callback (Daraja does not
-        # sign callbacks) marking a booking paid without money.
-        cb_amount = parsed.get("amount")
-        try:
-            amount_ok = (cb_amount is None or int(cb_amount) == pay["amount"])
-        except (TypeError, ValueError):
-            amount_ok = False
-        if parsed["receipt"] and amount_ok:
-            status, receipt = "success", parsed["receipt"]
-        else:
-            return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
-    elif code == 1032:
-        status, receipt = "cancelled", ""
-    else:
-        status, receipt = "failed", ""
-    db.execute(
-        "UPDATE payments SET status=?, mpesa_receipt_number=?, result_code=?,"
-        " result_desc=?, updated_at=? WHERE id=?",
-        (status, receipt, code, clean(parsed["result_desc"], 500), _now(),
-         pay["id"]))
-    db.commit()
-    log_activity("M-Pesa", "payment_callback",
-                 f"Booking #{pay['request_id']}: {status}"
-                 + (f" receipt {receipt}" if receipt else
-                    f" ({parsed['result_desc']})"))
-    return jsonify({"ResultCode": 0, "ResultDesc": "Accepted"})
-
-@app.route("/booking/<int:rid>/payment-status")
-@login_required
-def payment_status(rid):
-    """Latest payment for a booking as JSON. If it is still pending and
-    older than 60 seconds, reconcile it against Daraja first (STK Query)."""
-    me = current_user()
-    db = get_db()
-    r = db.execute("SELECT * FROM requests WHERE id=?", (rid,)).fetchone()
-    if not r:
-        abort(404)
-    if not (me["role"] == "admin" or r["tourist_id"] == me["id"]):
-        abort(404)
-    pay = _latest_payment(db, rid)
-    if not pay:
-        abort(404)
-    if pay["status"] == "pending" and daraja.configured():
-        age = 0
-        for _fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
-            try:
-                created = datetime.strptime(pay["created_at"], _fmt)
-                age = (datetime.now() - created).total_seconds()
-                break
-            except ValueError:
-                continue
-        if age > 60:
-            try:
-                outcome, receipt, desc = daraja.query_outcome(
-                    daraja.stk_query(pay["checkout_request_id"]))
-            except daraja.DarajaError:
-                outcome, receipt, desc = None, "", ""
-            if outcome is not None:
-                db.execute(
-                    "UPDATE payments SET status=?, mpesa_receipt_number=?,"
-                    " result_desc=?, updated_at=? WHERE id=?",
-                    (outcome, receipt, clean(desc, 500), _now(), pay["id"]))
-                db.commit()
-                pay = _latest_payment(db, rid)
-    return jsonify({"status": pay["status"],
-                    "receipt": pay["mpesa_receipt_number"],
-                    "amount": pay["amount"]})
-
 @app.route("/my-requests")
 @login_required
 def my_requests():
@@ -1397,9 +1185,7 @@ def my_requests():
     db = get_db()
     rows = db.execute(
         "SELECT r.*, p.business_name, p.location, p.price_per_day,"
-        " (SELECT COUNT(*) FROM request_messages m WHERE m.request_id=r.id) AS msg_n,"
-        " (SELECT pay.status FROM payments pay WHERE pay.request_id=r.id"
-        "  ORDER BY pay.id DESC LIMIT 1) AS pay_status"
+        " (SELECT COUNT(*) FROM request_messages m WHERE m.request_id=r.id) AS msg_n"
         " FROM requests r"
         " JOIN providers p ON p.id=r.provider_id"
         " WHERE r.tourist_id=? ORDER BY r.id DESC", (me["id"],)).fetchall()

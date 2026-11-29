@@ -6,6 +6,17 @@
 `1d2de91` (token GET fix)
 **Tester:** Muse (automated suite + live HTTP verification)
 
+## 0. Final outcome — feature removed, recorded as not completed
+
+On 29 Nov 2026 the owner asked for the payment feature to be removed and
+for it to remain on record as something that could not be done. The
+integration was therefore taken out of the app: `daraja.py`, the `payments`
+table, the pay/callback/status routes and the Pay box were all removed, and
+the README now states M-Pesa payments are not implemented. What follows is
+the honest test record of the attempt — what worked, what did not, and why
+no payment was ever completed. The code is preserved in git history
+(commits `d7f675b`, `4debbdf`, `1d2de91`) if payments are revisited later.
+
 ## 1. What was built
 
 - `daraja.py` — Daraja 3.0 client (stdlib `urllib` only): cached access token,

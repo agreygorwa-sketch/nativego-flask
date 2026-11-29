@@ -41,39 +41,19 @@ If SMTP is not configured, the email step is skipped and only the document
 check applies, so signups never get stuck waiting for a mail that cannot go
 out. Accounts created before verification existed are treated as verified.
 
-## Payments (M-Pesa via Daraja 3.0)
+## Payments (M-Pesa) — not implemented
 
-Tourists pay for an **accepted** booking with M-Pesa. The booking page shows
-a "Pay with M-Pesa" box: the tourist types their own M-Pesa number, the app
-sends an STK Push (Lipa na M-Pesa Online), and they confirm with their PIN
-on their phone. The amount is the booking total (price per day × guests).
-Daraja calls back to `/api/payments/stk/callback` with the result, and the
-booking page shows Paid (with the M-Pesa receipt number), Pending, or
-Failed/Cancelled with a retry. If a payment is still pending after a minute,
-the status check reconciles it against Daraja (STK Query). No real money
-moves until the customer approves the prompt on their phone.
-
-Set these environment variables (Vercel → Settings → Environment Variables,
-or a local `.env`):
-
-- `DARAJA_CONSUMER_KEY` and `DARAJA_CONSUMER_SECRET` — from your Daraja app
-- `DARAJA_ENV` — `sandbox` (default) or `production`
-- `DARAJA_SHORTCODE` — sandbox default `174379`; production is your own
-  Paybill/Till shortcode
-- `DARAJA_PASSKEY` — sandbox default is the public test passkey; production
-  MUST set its own passkey
-- `DARAJA_CALLBACK_URL` — default
-  `https://nativego-flask.vercel.app/api/payments/stk/callback`
-
-To get sandbox keys: create an account at
-[developer.safaricom.co.ke](https://developer.safaricom.co.ke), create an app,
-enable the M-Pesa Express (STK Push) product, and copy its consumer key and
-secret. Sandbox test phone: `254708374149`. Going live needs Safaricom's
-go-live approval plus a real shortcode and passkey — until then the app stays
-on the sandbox.
-
-Without `DARAJA_CONSUMER_KEY`/`DARAJA_CONSUMER_SECRET` set, the pay button
-tells the tourist "M-Pesa is not set up yet" instead of crashing.
+M-Pesa payments are **not part of this system**. An STK Push integration
+(Safaricom Daraja 3.0) was built and tested in the sandbox on 29 Nov 2026 —
+token, push, pending state and status reconciliation all worked against the
+live sandbox — but no payment was ever completed: the sandbox test number
+has no handset to enter a PIN on, and a real number only stays pending.
+The feature was removed at the owner's request and is recorded here as
+not completed. Tourists and providers settle payment outside NativeGo.
+Re-adding payments is future work: it needs the Daraja integration
+(`daraja.py`, the `payments` table, the pay/callback/status routes) plus
+Safaricom go-live approval and a real shortcode/passkey. See
+`docs/PAYMENTS-TEST-REPORT.md` for the full test record of the attempt.
 
 ## Notes
 
