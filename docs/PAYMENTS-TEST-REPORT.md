@@ -130,9 +130,18 @@ The payment flow was re-read line by line on 29 Nov 2026. Findings:
   returned. After ~90 seconds the status check reported "Payment cancelled
   — Request Cancelled by user" (ResultCode 1032) and My Requests shows
   "Payment Cancelled". No receipt was issued and no money moved.
+- **Live sandbox test — real number (12:41–12:43 EAT, 29 Nov 2026):
+  STILL PENDING.** A third attempt on booking #8 used the user's own
+  number 0748286065. The push went through and the payment is still
+  pending ("Still waiting — enter your M-Pesa PIN on your phone"), with
+  My Requests showing "Payment Pending". Unlike the test number, it did
+  not flip to cancelled after 90 seconds. Whether an M-Pesa prompt
+  actually arrived on the real phone is unconfirmed — only the user can
+  say. No receipt, no money moved (sandbox).
 - **Why no successful payment yet:** the sandbox test number 254708374149
   is simulated — there is no handset to enter a PIN on, so the prompt is
-  never answered and Daraja reports it cancelled. That is expected sandbox
+  never answered and Daraja reports it cancelled. A real number stays
+  pending instead (see the 12:41 test above). That is expected sandbox
   behaviour, not a bug in the app. A completed payment with a receipt can
   only be shown with a real phone, i.e. after go-live. The success path
   (callback → paid + receipt) is proven by the mocked live verification in
