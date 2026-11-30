@@ -837,6 +837,7 @@ def login():
             session["user_id"] = u["id"]
             session["csrf_token"] = secrets.token_hex(32)
             session.permanent = True
+            log_activity(u["name"], "login", "Logged in")
             flash(f"Karibu, {u['name']}!", "ok")
             nxt = request.args.get("next", "")
             if not nxt.startswith("/") or nxt.startswith("//"):
@@ -848,6 +849,9 @@ def login():
 
 @app.route("/logout")
 def logout():
+    me = current_user()
+    if me:
+        log_activity(me["name"], "logout", "Logged out")
     session.clear()
     flash("Logged out.", "ok")
     return redirect(url_for("index"))
