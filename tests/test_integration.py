@@ -28,6 +28,7 @@ PUBLIC_PAGES = [
 ADMIN_PAGES = [
     "/admin", "/admin/users", "/admin/verifications", "/admin/providers",
     "/admin/bookings", "/admin/reviews", "/admin/messages",
+    "/admin/generate-report",
 ]
 
 FUTURE_DATE = (date.today() + timedelta(days=30)).isoformat()

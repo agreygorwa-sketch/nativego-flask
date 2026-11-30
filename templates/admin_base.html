@@ -12,6 +12,7 @@
     <a href="{{ url_for('admin_users') }}" class="{% if active=='users' %}on{% endif %}">👥 Users</a>
     <a href="{{ url_for('admin_verifications') }}" class="{% if active=='verifications' %}on{% endif %}">✅ Verifications</a>
     <a href="{{ url_for('admin_reports') }}" class="{% if active=='reports' %}on{% endif %}">🚩 Reports{% if open_reports %} <span class="count">{{ open_reports }}</span>{% endif %}</a>
+    <a href="{{ url_for('admin_generate_report') }}" class="{% if active=='generate_report' %}on{% endif %}">📄 Generate report</a>
     <a href="{{ url_for('admin_providers') }}" class="{% if active=='providers' %}on{% endif %}">🧭 Providers</a>
     <a href="{{ url_for('admin_bookings') }}" class="{% if active=='bookings' %}on{% endif %}">🧳 Bookings</a>
     <a href="{{ url_for('admin_reviews') }}" class="{% if active=='reviews' %}on{% endif %}">⭐ Reviews</a>

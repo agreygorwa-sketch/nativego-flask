@@ -44,6 +44,16 @@ out. Accounts created before verification existed are treated as verified.
 ## Payments (M-Pesa) — not implemented
 
 M-Pesa payments are **not part of this system**. An STK Push integration
+(Safaricom Daraja 3.0) was built and tested in the sandbox on 29 Nov 2026 —
+token, push, pending state and status reconciliation all worked against the
+live sandbox — but no payment was ever completed: the sandbox test number
+has no handset to enter a PIN on, and a real number only stays pending.
+The feature was removed at the owner's request and is recorded here as
+not completed. Tourists and providers settle payment outside NativeGo.
+Re-adding payments is future work: it needs the Daraja integration
+(`daraja.py`, the `payments` table, the pay/callback/status routes) plus
+Safaricom go-live approval and a real shortcode/passkey. See
+`docs/PAYMENTS-TEST-REPORT.md` for the full test record of the attempt.
 
 ## Notes
 

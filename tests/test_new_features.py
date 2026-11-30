@@ -249,3 +249,26 @@ def test_admin_reports_open_count_on_overview(client, db_path):
     login_as_admin(client)
     page = client.get("/admin").get_data(as_text=True)
     assert "open reports" in page
+
+
+# ------------------------------------------------------- FR-19 generate ---
+def test_admin_generate_report_renders(client, db_path):
+    login_as_admin(client)
+    resp = client.get("/admin/generate-report")
+    assert resp.status_code == 200
+    page = resp.get_data(as_text=True)
+    assert "Platform report" in page
+    assert "Bookings by status" in page
+    assert "Top providers" in page
+    assert "Bookings per month" in page
+    assert "Print / save as PDF" in page
+    # Generating the report is itself recorded in the activity log.
+    assert db_count(db_path, "SELECT COUNT(*) FROM activity_log"
+                    " WHERE action='report_generated'") == 1
+
+
+def test_admin_generate_report_requires_admin(client, db_path):
+    login_as_tourist(client)
+    assert client.get("/admin/generate-report").status_code == 403
+    c2 = client.application.test_client()  # anonymous -> login redirect
+    assert c2.get("/admin/generate-report").status_code == 302

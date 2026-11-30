@@ -1679,6 +1679,37 @@ def admin_report_action(rep_id, action):
     log_activity(me["name"], "report_" + action, detail)
     return redirect(url_for("admin_reports"))
 
+@app.route("/admin/generate-report")
+@login_required
+@role_required("admin")
+def admin_generate_report():
+    """FR-19: admin generates a platform summary report. Report
+    generation belongs to Admin (Kweyu's correction: it is not a use
+    case of the abstract User)."""
+    db = get_db()
+    me = current_user()
+    stats = _admin_stats(db)
+    by_status = db.execute(
+        "SELECT status, COUNT(*) AS n FROM requests GROUP BY status"
+        " ORDER BY n DESC").fetchall()
+    top_providers = db.execute(
+        "SELECT p.business_name, COUNT(r.id) AS bookings,"
+        " COALESCE(SUM(p.price_per_day * r.guests), 0) AS value"
+        " FROM providers p LEFT JOIN requests r ON r.provider_id=p.id"
+        " AND r.status IN ('accepted','completed')"
+        " GROUP BY p.id ORDER BY bookings DESC, value DESC LIMIT 5"
+        ).fetchall()
+    labels, values = _bookings_chart(db)
+    generated_at = datetime.now().strftime("%d %b %Y, %H:%M")
+    log_activity(me["name"], "report_generated",
+                 f"Generated platform report ({stats['bookings']} bookings,"
+                 f" {stats['providers']} providers)")
+    return render_template("admin_generate_report.html", stats=stats,
+                           by_status=by_status, top=top_providers,
+                           labels=labels, values=values,
+                           generated_at=generated_at,
+                           generated_by=me["name"])
+
 @app.route("/admin/providers")
 @login_required
 @role_required("admin")
